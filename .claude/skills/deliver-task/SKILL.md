@@ -23,7 +23,10 @@ You are the coordinator. You do not write tests or production code yourself.
 7. **Open the PR.** Push the branch and run
    `gh pr create --title "T-n: <summary>" --body-file <body>` using
    `.github/pull_request_template.md` filled in: task ID, ACs covered, tests
-   added, manual verification needed. The repository's auto-merge workflow
+   added, manual verification needed. If `gh pr create` is unavailable
+   (GraphQL blocked, as in Claude Code cloud sessions), use REST:
+   `gh api repos/{owner}/{repo}/pulls -f title=... -f head=<branch> -f base=main -f body=...`.
+   The repository's auto-merge workflow
    enables auto-merge on the PR.
 8. **Stop.** The reviewer in GitHub Actions takes over. Review feedback is
    handled by the `address-review` workflow, not by this session.
