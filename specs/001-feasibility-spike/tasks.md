@@ -17,7 +17,7 @@ tests first, then the implementer makes them pass.
       *(AC-1, AC-2, AC-8)*
 - [x] **T-6 PostMessage sender** — `PostMessageKeySender` + static checks for
       forbidden APIs. *(AC-5, AC-7)*
-- [ ] **T-7 CLI spike** — `SpikeMain` wiring, logging, run instructions in
+- [x] **T-7 CLI spike** — `SpikeMain` wiring, logging, run instructions in
       `README.md`. *(AC-1 … AC-8)*
 
 ### Follow-ups from the T-1 review

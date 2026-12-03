@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm") version "2.1.21"
+    application
 }
 
 group = "eqbox"
@@ -23,6 +24,16 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
+}
+
+application {
+    // Phase 0 spike (specs/001-feasibility-spike). Optional: --args="eqgame.exe"
+    mainClass = "app.SpikeMain"
+}
+
+tasks.named<JavaExec>("run") {
+    // The spike reads the target index from the console.
+    standardInput = System.`in`
 }
 
 tasks.test {
