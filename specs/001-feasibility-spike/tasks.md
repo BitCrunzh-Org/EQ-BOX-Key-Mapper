@@ -20,5 +20,24 @@ tests first, then the implementer makes them pass.
 - [ ] **T-7 CLI spike** — `SpikeMain` wiring, logging, run instructions in
       `README.md`. *(AC-1 … AC-8)*
 
+### Follow-ups from the T-1 review
+
+- [ ] **T-8 Build and test hygiene** — *(ACs: none — supports AC-7, AC-8 and
+      the CLAUDE.md architecture rules)*
+      1. `-PincludeWindowsTests` is honoured by value: `=false` (or absent)
+         excludes the `windows` tag; present or `=true` includes it.
+      2. Architecture tests also catch fully qualified references in code
+         (e.g. `com.sun.jna.Native.load(...)`, `platform.windows.Foo()`),
+         not only `import` lines, and treat `app.` and `platform.windows.`
+         consistently. Comments must not cause false positives.
+      3. `gradle-wrapper.properties` pins `distributionSha256Sum` to the
+         published checksum of `gradle-8.14.3-bin.zip`. The value must come
+         from services.gradle.org, not be guessed; if it cannot be fetched,
+         open a `spec-question` issue instead.
+- [ ] **T-9 CI exercises the non-Windows path** — add a Linux job to
+      `ci.yml` that runs `./gradlew build` without `-PincludeWindowsTests`,
+      so the tag exclusion is tested. Touches a workflow: label the PR
+      `spec-change`; the owner merges it. *(ACs: none)*
+
 After T-7: the owner runs the manual test and fills in `results.md`.
 Phase 1 specs are only written after a positive result.
