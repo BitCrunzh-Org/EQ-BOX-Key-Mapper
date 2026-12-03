@@ -35,5 +35,9 @@ Argument: PR number (`$ARGUMENTS`).
    The summary lists: verdict, blocking findings, ACs verified by tests, and
    anything the owner must verify manually.
 6. If the PR touches `specs/000-product/`, `specs/*/results.md` or
-   `.github/workflows/`, or carries the `spec-change` label, never approve:
-   request changes with the note "Needs owner review".
+   `.github/workflows/`, or carries the `spec-change` label, never approve.
+   Still post your findings, then submit a comment-only review
+   (`gh pr review $ARGUMENTS --comment`) whose summary starts with
+   "Needs owner review". Do not request changes for this reason alone: the
+   owner's approval opens `review-gate`, and a bot "changes requested" would
+   only start the fix loop. Request changes only for real blocking findings.
