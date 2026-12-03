@@ -15,7 +15,7 @@ tests first, then the implementer makes them pass.
       `TargetValidator`, `WindowSystem` interface. *(AC-3, AC-4)*
 - [x] **T-5 Windows instance discovery** — `JnaEqInstanceProvider`.
       *(AC-1, AC-2, AC-8)*
-- [ ] **T-6 PostMessage sender** — `PostMessageKeySender` + static checks for
+- [x] **T-6 PostMessage sender** — `PostMessageKeySender` + static checks for
       forbidden APIs. *(AC-5, AC-7)*
 - [ ] **T-7 CLI spike** — `SpikeMain` wiring, logging, run instructions in
       `README.md`. *(AC-1 … AC-8)*
