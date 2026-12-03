@@ -1,5 +1,6 @@
 package app
 
+import core.DeliveryMethod
 import core.DeliveryResult
 import core.EqInstance
 import core.EqProcess
@@ -27,16 +28,17 @@ import kotlin.test.assertTrue
  * class SpikeCli(
  *     provider: EqInstanceProvider,
  *     windowSystem: WindowSystem,          // used via core.TargetValidator
- *     sender: BackgroundKeySender,
+ *     senders: Map<DeliveryMethod, BackgroundKeySender>,  // spec 002 T-1: one sender per method;
+ *                                          // SpikeMain maps POST to the Phase 0 PostMessageKeySender
  *     input: () -> String?,                // one line per call; null = EOF (SpikeMain passes ::readlnOrNull)
  *     output: Appendable,                  // SpikeMain passes System.out
  *     executableName: String = InstanceDiscovery.DEFAULT_EXECUTABLE_NAME,
  *     beforeSend: () -> Unit = {},         // e.g. countdown so the owner can focus the other client;
  *                                          // runs after selection and BEFORE revalidation
  * ) {
- *     /** Runs once: list, read one selection, revalidate, send. Returns the
- *      *  DeliveryResult, or null when no send was attempted (no EQ process,
- *      *  no windows, rejected input, EOF). */
+ *     /** Runs once: list, read one selection, read one method name, revalidate,
+ *      *  send. Returns the DeliveryResult, or null when no send was attempted
+ *      *  (no EQ process, no windows, rejected index or method, EOF). */
  *     fun run(): DeliveryResult?
  * }
  *
@@ -56,6 +58,14 @@ import kotlin.test.assertTrue
  * Hex digits may be upper or lower case. Other text (headers, the process
  * line, prompts) is free-form; each process's PID must appear even if it has
  * no windows (AC-1).
+ *
+ * Input order (spec 002 T-1 / AC-1): first line = target index, second line =
+ * delivery method name (`core.DeliveryMethod.parse`). The method is asked for
+ * only after a valid index; the prompt lists all five method names. A method
+ * with no entry in `senders` is reported as `UNSUPPORTED_INPUT_METHOD` and
+ * nothing is sent. An unknown method name is rejected like an invalid index:
+ * message, no re-prompt, no `beforeSend`, nothing sent, `run()` returns null.
+ * The result line names the method that ran.
  *
  * Decisions fixed by these tests:
  *  - Invalid input is rejected with a message and the CLI ends without
@@ -142,6 +152,7 @@ class SpikeCliTest {
         provider: EqInstanceProvider = FakeProvider(processes),
         windowSystem: FakeWindowSystem = liveWindows(processes),
         sender: RecordingSender = RecordingSender(),
+        senders: Map<DeliveryMethod, BackgroundKeySender> = mapOf(DeliveryMethod.POST to sender),
         input: ScriptedInput,
         executableName: String = InstanceDiscovery.DEFAULT_EXECUTABLE_NAME,
         beforeSend: () -> Unit = {},
@@ -150,7 +161,7 @@ class SpikeCliTest {
         val result = SpikeCli(
             provider = provider,
             windowSystem = windowSystem,
-            sender = sender,
+            senders = senders,
             input = input,
             output = out,
             executableName = executableName,
@@ -255,7 +266,7 @@ class SpikeCliTest {
 
     @Test
     fun `AC-3 selection by list index sends to the listed window, including a non-first window`() {
-        val run = runCli(input = ScriptedInput("1"))
+        val run = runCli(input = ScriptedInput("1", "post"))
         assertEquals(listOf(instanceOf(pidA, startA, 0x3C4DL, "EverQuest A")), run.sender.sent.map { it.first })
     }
 
@@ -266,7 +277,7 @@ class SpikeCliTest {
         val run = runCli(
             processes = listed,
             provider = FakeProvider(listed, changed),
-            input = ScriptedInput("2"),
+            input = ScriptedInput("2", "post"),
         )
         assertEquals(listOf(instanceOf(pidB, startB, 0x5E6FL, "EverQuest B")), run.sender.sent.map { it.first })
     }
@@ -277,7 +288,7 @@ class SpikeCliTest {
     fun `AC-4 reports TARGET_NO_LONGER_VALID and sends nothing when the window has closed`() {
         val processes = twoClients()
         val ws = liveWindows(processes).apply { windowOwners.remove(0x5E6FL) }
-        val run = runCli(processes = processes, windowSystem = ws, input = ScriptedInput("2"))
+        val run = runCli(processes = processes, windowSystem = ws, input = ScriptedInput("2", "post"))
         assertEquals(DeliveryResult.TARGET_NO_LONGER_VALID, run.result)
         assertTrue("TARGET_NO_LONGER_VALID" in run.output, run.output)
         assertTrue(run.sender.sent.isEmpty())
@@ -287,7 +298,7 @@ class SpikeCliTest {
     fun `AC-4 reports TARGET_NO_LONGER_VALID when the process restarted with the same PID`() {
         val processes = twoClients()
         val ws = liveWindows(processes).apply { processStartTimes[pidB] = startB + 1 }
-        val run = runCli(processes = processes, windowSystem = ws, input = ScriptedInput("2"))
+        val run = runCli(processes = processes, windowSystem = ws, input = ScriptedInput("2", "post"))
         assertEquals(DeliveryResult.TARGET_NO_LONGER_VALID, run.result)
         assertTrue(run.sender.sent.isEmpty())
     }
@@ -296,7 +307,7 @@ class SpikeCliTest {
     fun `AC-4 reports TARGET_NO_LONGER_VALID when the HWND now belongs to another process`() {
         val processes = twoClients()
         val ws = liveWindows(processes).apply { windowOwners[0x5E6FL] = pidA }
-        val run = runCli(processes = processes, windowSystem = ws, input = ScriptedInput("2"))
+        val run = runCli(processes = processes, windowSystem = ws, input = ScriptedInput("2", "post"))
         assertEquals(DeliveryResult.TARGET_NO_LONGER_VALID, run.result)
         assertTrue(run.sender.sent.isEmpty())
     }
@@ -308,7 +319,7 @@ class SpikeCliTest {
         val run = runCli(
             processes = processes,
             windowSystem = ws,
-            input = ScriptedInput("2"),
+            input = ScriptedInput("2", "post"),
             beforeSend = { ws.windowOwners.remove(0x5E6FL) },
         )
         assertEquals(DeliveryResult.TARGET_NO_LONGER_VALID, run.result)
@@ -319,7 +330,7 @@ class SpikeCliTest {
 
     @Test
     fun `AC-5 a valid selection sends virtual key 0x31 exactly once to the chosen instance`() {
-        val run = runCli(input = ScriptedInput("2"))
+        val run = runCli(input = ScriptedInput("2", "post"))
         assertEquals(
             listOf(instanceOf(pidB, startB, 0x5E6FL, "EverQuest B") to VirtualKey(0x31)),
             run.sender.sent,
@@ -328,7 +339,7 @@ class SpikeCliTest {
 
     @Test
     fun `AC-6 reports API_CALL_SUCCEEDED with a note that it does not prove the game acted on the key`() {
-        val run = runCli(input = ScriptedInput("2"))
+        val run = runCli(input = ScriptedInput("2", "post"))
         assertEquals(DeliveryResult.API_CALL_SUCCEEDED, run.result)
         assertTrue("API_CALL_SUCCEEDED" in run.output, run.output)
         assertTrue(run.output.contains("not prove", ignoreCase = true), "Missing 'does not prove' note:\n${run.output}")
@@ -336,16 +347,183 @@ class SpikeCliTest {
 
     @Test
     fun `AC-6 never reports the send as success`() {
-        val run = runCli(input = ScriptedInput("2"))
+        val run = runCli(input = ScriptedInput("2", "post"))
         assertFalse(successWord.containsMatchIn(run.output), "Output overstates the result:\n${run.output}")
     }
 
     @Test
     fun `AC-6 reports the sender's DeliveryResult unchanged when the API call fails`() {
-        val run = runCli(sender = RecordingSender(DeliveryResult.ERROR), input = ScriptedInput("2"))
+        val run = runCli(sender = RecordingSender(DeliveryResult.ERROR), input = ScriptedInput("2", "post"))
         assertEquals(DeliveryResult.ERROR, run.result)
         assertTrue("ERROR" in run.output, run.output)
         assertFalse("API_CALL_SUCCEEDED" in run.output, run.output)
+    }
+
+    // --- spec 002 T-1: delivery method choice (AC-1, AC-8) ---------------------
+
+    private val target = instanceOf(pidB, startB, 0x5E6FL, "EverQuest B")
+    private val spikeKey = VirtualKey(0x31)
+
+    /** One recording sender per method, so tests can see which one was used. */
+    private fun sendersForAllMethods(result: DeliveryResult = DeliveryResult.API_CALL_SUCCEEDED) =
+        DeliveryMethod.entries.associateWith { RecordingSender(result) }
+
+    private fun resultLinesNaming(output: String, result: DeliveryResult) =
+        output.lines().filter { result.name in it }
+
+    /** True if [line] contains [cliName] as a whole token ("post" does not match "posted" or "post-char"). */
+    private fun namesMethod(line: String, cliName: String) =
+        Regex("(?<![\\w-])" + Regex.escape(cliName) + "(?![\\w-])", RegexOption.IGNORE_CASE).containsMatchIn(line)
+
+    @Test
+    fun `002 AC-1 asks for a delivery method after a valid index and lists all five method names`() {
+        val run = runCli(input = ScriptedInput("2", null))
+        assertEquals(2, run.input.reads, "Expected one index line and one method line to be read")
+        val afterListing = run.output.substringAfter(rowLine(run.output, 2))
+        for (name in listOf("post", "post-activate", "post-diemwin", "post-char", "focus-hop")) {
+            assertTrue(name in afterListing, "Method prompt must offer '$name':\n${run.output}")
+        }
+    }
+
+    @Test
+    fun `002 AC-1 an invalid index is rejected before a method is asked for`() {
+        val run = runCli(input = ScriptedInput("9", "post"))
+        assertNull(run.result)
+        assertEquals(1, run.input.reads, "The method must not be read after a rejected index")
+        assertTrue(run.sender.sent.isEmpty())
+    }
+
+    @Test
+    fun `002 AC-1 post sends virtual key 0x31 once to the chosen instance through the Phase 0 sender`() {
+        val senders = sendersForAllMethods()
+        val run = runCli(senders = senders, input = ScriptedInput("2", "post"))
+        assertEquals(DeliveryResult.API_CALL_SUCCEEDED, run.result)
+        assertEquals(listOf(target to spikeKey), senders.getValue(DeliveryMethod.POST).sent)
+        for ((method, other) in senders) {
+            if (method != DeliveryMethod.POST) assertTrue(other.sent.isEmpty(), "$method sender must not be used for post")
+        }
+    }
+
+    @Test
+    fun `002 AC-1 post reports the Phase 0 sender's result unchanged`() {
+        for (expected in listOf(DeliveryResult.ERROR, DeliveryResult.TARGET_NOT_FOUND, DeliveryResult.UNSUPPORTED_INPUT_METHOD)) {
+            val run = runCli(sender = RecordingSender(expected), input = ScriptedInput("2", "post"))
+            assertEquals(expected, run.result)
+            assertTrue(expected.name in run.output, run.output)
+            assertFalse("API_CALL_SUCCEEDED" in run.output, run.output)
+        }
+    }
+
+    @Test
+    fun `002 AC-1 the chosen method's sender is used, not the post sender`() {
+        val senders = sendersForAllMethods()
+        val run = runCli(senders = senders, input = ScriptedInput("2", "post-char"))
+        assertEquals(DeliveryResult.API_CALL_SUCCEEDED, run.result)
+        assertEquals(listOf(target to spikeKey), senders.getValue(DeliveryMethod.POST_CHAR).sent)
+        assertTrue(senders.getValue(DeliveryMethod.POST).sent.isEmpty(), "post sender must not be used for post-char")
+    }
+
+    @Test
+    fun `002 AC-1 method name is accepted with surrounding whitespace and any case`() {
+        val senders = sendersForAllMethods()
+        runCli(senders = senders, input = ScriptedInput("2", "  Focus-Hop "))
+        assertEquals(listOf(target to spikeKey), senders.getValue(DeliveryMethod.FOCUS_HOP).sent)
+    }
+
+    private fun assertMethodRejectedWithoutSend(methodLine: String?) {
+        val senders = sendersForAllMethods()
+        var beforeSendCalls = 0
+        val run = runCli(
+            senders = senders,
+            input = ScriptedInput("2", methodLine, "post"),
+            beforeSend = { beforeSendCalls++ },
+        )
+        assertNull(run.result, "Rejected method '$methodLine' must not produce a send result")
+        for ((method, s) in senders) assertTrue(s.sent.isEmpty(), "Nothing may be sent via $method for '$methodLine'")
+        assertEquals(2, run.input.reads, "Rejected method ends the run; it must not re-prompt")
+        assertEquals(0, beforeSendCalls, "No pre-send countdown when nothing will be sent")
+        assertFalse("API_CALL_SUCCEEDED" in run.output, run.output)
+    }
+
+    @Test
+    fun `002 AC-1 rejects an unknown method name without sending`() = assertMethodRejectedWithoutSend("sendinput")
+
+    @Test
+    fun `002 AC-1 rejects a partial method name without sending`() = assertMethodRejectedWithoutSend("post-")
+
+    @Test
+    fun `002 AC-1 rejects an enum constant name instead of the method name without sending`() =
+        assertMethodRejectedWithoutSend("POST_ACTIVATE")
+
+    @Test
+    fun `002 AC-1 rejects a number instead of a method name without sending`() = assertMethodRejectedWithoutSend("0")
+
+    @Test
+    fun `002 AC-1 rejects a blank method without sending`() = assertMethodRejectedWithoutSend("   ")
+
+    @Test
+    fun `002 AC-1 EOF instead of a method ends cleanly without sending`() = assertMethodRejectedWithoutSend(null)
+
+    @Test
+    fun `002 AC-1 every method revalidates the target before sending`() {
+        val processes = twoClients()
+        val ws = liveWindows(processes).apply { windowOwners.remove(0x5E6FL) }
+        for (method in DeliveryMethod.entries) {
+            val senders = sendersForAllMethods()
+            val run = runCli(processes = processes, windowSystem = ws, senders = senders, input = ScriptedInput("2", method.cliName))
+            assertEquals(DeliveryResult.TARGET_NO_LONGER_VALID, run.result, "method ${method.cliName}")
+            for ((m, s) in senders) assertTrue(s.sent.isEmpty(), "Nothing may be sent via $m to a stale target")
+        }
+    }
+
+    @Test
+    fun `002 AC-8 a method without a sender yet reports UNSUPPORTED_INPUT_METHOD and sends nothing`() {
+        for (method in DeliveryMethod.entries - DeliveryMethod.POST) {
+            val post = RecordingSender()
+            val run = runCli(sender = post, input = ScriptedInput("2", method.cliName))
+            assertEquals(DeliveryResult.UNSUPPORTED_INPUT_METHOD, run.result, "method ${method.cliName}")
+            assertTrue(post.sent.isEmpty(), "${method.cliName} must not fall back to the post sender")
+            assertTrue("UNSUPPORTED_INPUT_METHOD" in run.output, run.output)
+            assertFalse("API_CALL_SUCCEEDED" in run.output, run.output)
+        }
+    }
+
+    @Test
+    fun `002 AC-1 the result line names the method that ran`() {
+        for (method in DeliveryMethod.entries) {
+            val run = runCli(senders = sendersForAllMethods(), input = ScriptedInput("2", method.cliName))
+            val lines = resultLinesNaming(run.output, DeliveryResult.API_CALL_SUCCEEDED)
+            assertTrue(
+                lines.any { namesMethod(it, method.cliName) },
+                "A line reporting API_CALL_SUCCEEDED must name method ${method.cliName}:\n${run.output}",
+            )
+        }
+    }
+
+    @Test
+    fun `002 AC-1 an unsupported method's result line names that method`() {
+        val run = runCli(input = ScriptedInput("2", "focus-hop"))
+        val lines = resultLinesNaming(run.output, DeliveryResult.UNSUPPORTED_INPUT_METHOD)
+        assertTrue(lines.any { namesMethod(it, "focus-hop") }, "Result line must name focus-hop:\n${run.output}")
+    }
+
+    @Test
+    fun `002 AC-8 every method returns the sender's DeliveryResult unchanged`() {
+        for (method in DeliveryMethod.entries) {
+            for (expected in DeliveryResult.entries) {
+                val run = runCli(senders = sendersForAllMethods(expected), input = ScriptedInput("2", method.cliName))
+                assertEquals(expected, run.result, "method ${method.cliName}")
+            }
+        }
+    }
+
+    @Test
+    fun `002 AC-8 API_CALL_SUCCEEDED from any method carries the does-not-prove note and never says success`() {
+        for (method in DeliveryMethod.entries) {
+            val run = runCli(senders = sendersForAllMethods(), input = ScriptedInput("2", method.cliName))
+            assertTrue(run.output.contains("not prove", ignoreCase = true), "Missing note for ${method.cliName}:\n${run.output}")
+            assertFalse(successWord.containsMatchIn(run.output), "Output overstates the result:\n${run.output}")
+        }
     }
 
     // --- run instructions -----------------------------------------------------

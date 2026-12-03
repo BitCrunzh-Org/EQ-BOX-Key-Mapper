@@ -1,5 +1,6 @@
 package app
 
+import core.DeliveryMethod
 import core.DeliveryResult
 import core.EqInstance
 import core.InstanceDiscovery
@@ -14,8 +15,13 @@ import platform.WindowSystem
 
 /**
  * Phase 0 spike flow (spec 001, AC-1 … AC-8): list EQ processes and their
- * top-level windows, read one list index, revalidate the chosen window, post
- * the `1` key to it and report the [DeliveryResult].
+ * top-level windows, read one list index, read one delivery method name
+ * (spec 002, AC-1), revalidate the chosen window, send the `1` key to it with
+ * the chosen method's sender and report the [DeliveryResult].
+ *
+ * A method without an entry in [senders] is reported as
+ * [DeliveryResult.UNSUPPORTED_INPUT_METHOD]; nothing is sent and no other
+ * method is used instead (technical design §4.4).
  *
  * Runs once. No re-prompt on invalid input. Only the fixed spike key
  * (`0x31`) is ever sent or logged; user input is never logged (spec §11).
@@ -23,7 +29,7 @@ import platform.WindowSystem
 class SpikeCli(
     private val provider: EqInstanceProvider,
     windowSystem: WindowSystem,
-    private val sender: BackgroundKeySender,
+    private val senders: Map<DeliveryMethod, BackgroundKeySender>,
     private val input: () -> String?,
     private val output: Appendable,
     private val executableName: String = InstanceDiscovery.DEFAULT_EXECUTABLE_NAME,
@@ -69,20 +75,36 @@ class SpikeCli(
             is SelectionResult.Selected -> selection.target
         }
 
+        output.append("Enter the delivery method (${DeliveryMethod.entries.joinToString(", ") { it.cliName }}): ")
+        val method = DeliveryMethod.parse(input())
+        if (method == null) {
+            line("")
+            line("Input rejected: unknown delivery method. Nothing sent.")
+            return null
+        }
+
+        val sender = senders[method]
+        if (sender == null) {
+            val result = DeliveryResult.UNSUPPORTED_INPUT_METHOD
+            report(target, method, result)
+            line("Method ${method.cliName} is not available in this build. Nothing sent.")
+            return result
+        }
+
         beforeSend()
 
         val result = validator.sendIfStillValid(target) { sender.sendKey(it, SPIKE_KEY) }
-        report(target, result)
+        report(target, method, result)
         return result
     }
 
-    private fun report(target: EqInstance, result: DeliveryResult) {
+    private fun report(target: EqInstance, method: DeliveryMethod, result: DeliveryResult) {
         val hwnd = "0x" + target.windowHandle.toString(16).uppercase()
-        log.info("Spike send: pid={} hwnd={} result={}", target.processId, hwnd, result)
-        line("Result: ${result.name} (pid=${target.processId} hwnd=$hwnd)")
+        log.info("Spike send: method={} pid={} hwnd={} result={}", method.cliName, target.processId, hwnd, result)
+        line("Result: ${result.name} method=${method.cliName} (pid=${target.processId} hwnd=$hwnd)")
         when (result) {
             DeliveryResult.API_CALL_SUCCEEDED -> line(
-                "Note: API_CALL_SUCCEEDED only means Windows accepted the posted messages. " +
+                "Note: API_CALL_SUCCEEDED only means Windows accepted the API calls. " +
                     "It does not prove the game acted on the key; check the client yourself.",
             )
             DeliveryResult.TARGET_NO_LONGER_VALID -> line(
