@@ -2,7 +2,7 @@
 
 Each task is one PR. Test-writer first, then implementer.
 
-- [ ] **T-1 Delivery method choice** — `DeliveryMethod` enum and parsing;
+- [x] **T-1 Delivery method choice** — `DeliveryMethod` enum and parsing;
       CLI asks for a method per send; `post` keeps the Phase 0 behaviour.
       *(AC-1, AC-8)*
 - [ ] **T-2 Message variants** — `PostActivateKeySender`, `DiEmWinKeySender`,

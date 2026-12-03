@@ -1,5 +1,6 @@
 package app
 
+import core.DeliveryMethod
 import core.InstanceDiscovery
 import platform.windows.JnaEqInstanceProvider
 import platform.windows.JnaWindowSystem
@@ -23,7 +24,7 @@ object SpikeMain {
         SpikeCli(
             provider = JnaEqInstanceProvider(exe),
             windowSystem = JnaWindowSystem(),
-            sender = PostMessageKeySender(),
+            senders = mapOf(DeliveryMethod.POST to PostMessageKeySender()),
             input = ::readlnOrNull,
             output = System.out,
             executableName = exe,
