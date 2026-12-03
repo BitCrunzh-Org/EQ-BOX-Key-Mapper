@@ -13,7 +13,7 @@ tests first, then the implementer makes them pass.
       *(AC-5)*
 - [x] **T-4 Target selection and validation** — `TargetSelection`,
       `TargetValidator`, `WindowSystem` interface. *(AC-3, AC-4)*
-- [ ] **T-5 Windows instance discovery** — `JnaEqInstanceProvider`.
+- [x] **T-5 Windows instance discovery** — `JnaEqInstanceProvider`.
       *(AC-1, AC-2, AC-8)*
 - [ ] **T-6 PostMessage sender** — `PostMessageKeySender` + static checks for
       forbidden APIs. *(AC-5, AC-7)*
