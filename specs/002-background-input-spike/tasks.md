@@ -5,7 +5,7 @@ Each task is one PR. Test-writer first, then implementer.
 - [x] **T-1 Delivery method choice** — `DeliveryMethod` enum and parsing;
       CLI asks for a method per send; `post` keeps the Phase 0 behaviour.
       *(AC-1, AC-8)*
-- [ ] **T-2 Message variants** — `PostActivateKeySender`, `DiEmWinKeySender`,
+- [x] **T-2 Message variants** — `PostActivateKeySender`, `DiEmWinKeySender`,
       `PostCharKeySender`, and the safety-test exemption for
       `PostActivateKeySender`. Touches a safety test: label the PR
       `spec-change`; the owner merges it. *(AC-2, AC-3, AC-4, AC-7, AC-8, AC-9)*
