@@ -9,7 +9,7 @@ tests first, then the implementer makes them pass.
       placeholder test. CI green. *(ACs: none — enables all)*
 - [x] **T-2 Domain model and results** — `EqInstance`, `WindowInfo`,
       `DeliveryResult`. *(AC-2, AC-6)*
-- [ ] **T-3 Key message parameters** — `KeyMessageParams` for down/up `lParam`.
+- [x] **T-3 Key message parameters** — `KeyMessageParams` for down/up `lParam`.
       *(AC-5)*
 - [ ] **T-4 Target selection and validation** — `TargetSelection`,
       `TargetValidator`, `WindowSystem` interface. *(AC-3, AC-4)*
