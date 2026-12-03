@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test (including Windows-tagged tests)
+        shell: bash
+        run: |
+          if [ ! -f gradlew ]; then
+            echo "::notice::No Gradle project yet (task T-1 adds it). Skipping build."
+            exit 0
+          fi
+          ./gradlew build -PincludeWindowsTests --no-daemon

@@ -1,0 +1,35 @@
+name: Auto-merge
+
+# Turns on GitHub auto-merge for PRs opened by the coding agent. GitHub then
+# merges by itself once the required checks (build, review-gate) pass.
+# Labels `spec-change` or `needs-human` turn auto-merge off again.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(format(',{0},', vars.AUTO_MERGE_AUTHORS || 'BitCrunzh-Agent'), format(',{0},', github.event.pull_request.user.login))
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      BLOCKED: ${{ contains(github.event.pull_request.labels.*.name, 'spec-change') || contains(github.event.pull_request.labels.*.name, 'needs-human') }}
+    steps:
+      - name: Enable or disable auto-merge
+        run: |
+          if [ "$BLOCKED" = "true" ]; then
+            gh pr merge --disable-auto "$PR_URL" || true
+            echo "Auto-merge disabled (blocking label present)."
+          else
+            gh pr merge --auto --squash --delete-branch "$PR_URL"
+            echo "Auto-merge enabled."
+          fi
