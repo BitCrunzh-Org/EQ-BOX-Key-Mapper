@@ -7,7 +7,7 @@ tests first, then the implementer makes them pass.
       kotlin.test, SLF4J/Logback, JNA dependency, `windows` test tag excluded
       unless `-PincludeWindowsTests`, package layout from CLAUDE.md, one
       placeholder test. CI green. *(ACs: none — enables all)*
-- [ ] **T-2 Domain model and results** — `EqInstance`, `WindowInfo`,
+- [x] **T-2 Domain model and results** — `EqInstance`, `WindowInfo`,
       `DeliveryResult`. *(AC-2, AC-6)*
 - [ ] **T-3 Key message parameters** — `KeyMessageParams` for down/up `lParam`.
       *(AC-5)*
