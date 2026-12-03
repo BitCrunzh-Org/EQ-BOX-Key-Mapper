@@ -3,13 +3,24 @@ name: Claude review
 # The reviewer agent. Runs on every PR update, posts inline comments and an
 # APPROVE / REQUEST_CHANGES review, and exposes the verdict as the required
 # status check "review-gate".
+#
+# review-gate passes on the head commit when either
+#   - the reviewer bot approved it, or
+#   - an owner (vars.REVIEW_GATE_OWNERS, default "bitcrunzh") approved it.
+# Owner-only PRs (spec-change label, specs/000-product, results.md, workflows)
+# are never approved by the bot, so the owner's approval is what opens the
+# gate. A review submitted or dismissed re-runs only the verdict check, not
+# the agent. An owner's latest "changes requested" on the head always fails.
 
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
+  pull_request_review:
+    types: [submitted, dismissed]
 
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
+  # Review events must not cancel a running agent review.
+  group: claude-review-${{ github.event.pull_request.number }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -25,11 +36,13 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
+        if: github.event_name == 'pull_request'
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
       - name: Run reviewer agent
+        if: github.event_name == 'pull_request'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -46,12 +59,28 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OWNERS: ${{ vars.REVIEW_GATE_OWNERS || 'bitcrunzh' }}
         run: |
-          state=$(gh api "repos/$REPO/pulls/$PR/reviews" --paginate \
-            --jq "[.[] | select(.user.type == \"Bot\" and .commit_id == \"$HEAD_SHA\" and (.state == \"APPROVED\" or .state == \"CHANGES_REQUESTED\"))] | last | .state // \"NONE\"")
-          echo "Reviewer verdict for $HEAD_SHA: $state"
-          if [ "$state" = "APPROVED" ]; then
+          reviews=$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate --jq '.[]' | jq -s '.')
+          verdict() {
+            echo "$reviews" | jq -r --arg sha "$HEAD_SHA" --arg owners ",${OWNERS,,}," --arg who "$1" '
+              [ .[]
+                | select(.commit_id == $sha)
+                | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")
+                | select(if $who == "bot"
+                         then .user.type == "Bot"
+                         else ((.user.login | ascii_downcase) as $l | $owners | contains("," + $l + ",")) end)
+              ] | last | .state // "NONE"'
+          }
+          bot=$(verdict bot)
+          owner=$(verdict owner)
+          echo "Head $HEAD_SHA: reviewer bot=$bot, owner=$owner (owners: $OWNERS)"
+          if [ "$owner" = "CHANGES_REQUESTED" ]; then
+            echo "::error::An owner requested changes on this commit."
+            exit 1
+          fi
+          if [ "$bot" = "APPROVED" ] || [ "$owner" = "APPROVED" ]; then
             exit 0
           fi
-          echo "::error::Reviewer did not approve this commit (verdict: $state)."
+          echo "::error::Neither the reviewer nor an owner approved this commit."
           exit 1
