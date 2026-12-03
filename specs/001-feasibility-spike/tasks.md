@@ -3,7 +3,7 @@
 Each task is one PR. Order matters. For each task the test-writer writes
 tests first, then the implementer makes them pass.
 
-- [ ] **T-1 Project skeleton** — Gradle Kotlin DSL project with wrapper, JUnit 5,
+- [x] **T-1 Project skeleton** — Gradle Kotlin DSL project with wrapper, JUnit 5,
       kotlin.test, SLF4J/Logback, JNA dependency, `windows` test tag excluded
       unless `-PincludeWindowsTests`, package layout from CLAUDE.md, one
       placeholder test. CI green. *(ACs: none — enables all)*
