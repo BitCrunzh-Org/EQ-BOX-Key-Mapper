@@ -11,7 +11,7 @@ tests first, then the implementer makes them pass.
       `DeliveryResult`. *(AC-2, AC-6)*
 - [x] **T-3 Key message parameters** — `KeyMessageParams` for down/up `lParam`.
       *(AC-5)*
-- [ ] **T-4 Target selection and validation** — `TargetSelection`,
+- [x] **T-4 Target selection and validation** — `TargetSelection`,
       `TargetValidator`, `WindowSystem` interface. *(AC-3, AC-4)*
 - [ ] **T-5 Windows instance discovery** — `JnaEqInstanceProvider`.
       *(AC-1, AC-2, AC-8)*
