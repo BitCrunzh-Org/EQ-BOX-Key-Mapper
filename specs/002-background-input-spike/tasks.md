@@ -11,7 +11,7 @@ Each task is one PR. Test-writer first, then implementer.
       `spec-change`; the owner merges it. *(AC-2, AC-3, AC-4, AC-7, AC-8, AC-9)*
 - [x] **T-3 Focus-hop logic** — `ForegroundControl` interface and
       `FocusHopPlan` in `core`, fully unit-tested with fakes. *(AC-5, AC-6)*
-- [ ] **T-4 Focus-hop sender and safety test** — `FocusHopKeySender` (JNA)
+- [x] **T-4 Focus-hop sender and safety test** — `FocusHopKeySender` (JNA)
       and its safety-test exemption. Touches a safety test: label the PR
       `spec-change`; the owner merges it. *(AC-5, AC-7, AC-9)*
 - [ ] **T-5 CLI wiring and run instructions** — timing log, README section
