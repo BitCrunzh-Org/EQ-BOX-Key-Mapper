@@ -35,7 +35,19 @@ import kotlin.test.assertTrue
  * activation messages it posts for 002 AC-2 (`WM_ACTIVATEAPP`, `WM_ACTIVATE`,
  * `WM_SETFOCUS`, `WM_KILLFOCUS`). Every other forbidden name still applies to
  * that file, and every other file keeps the full list. `WM_KILLFOCUS` is
- * forbidden for everyone else. The `FocusHopKeySender` exemption is T-4.
+ * forbidden for everyone else.
+ *
+ * 002 T-4 adds the second named exemption: exactly the file
+ * `platform/windows/FocusHopKeySender.kt` may use exactly `SendInput` and
+ * `SetForegroundWindow` (002 AC-5 (c), (d), (e)). The JNA implementation of
+ * `platform.ForegroundControl` lives in that same file. No other
+ * focus-changing call is exempted: `GetForegroundWindow` is not forbidden,
+ * and `AllowSetForegroundWindow` (lets *another* process take the
+ * foreground), `AttachThreadInput` (joins another process's input queue),
+ * `LockSetForegroundWindow`, `SPI_SETFOREGROUNDLOCKTIMEOUT`, `SetFocus`,
+ * `BringWindowToTop`, `SwitchToThisWindow`, `ShowWindow` etc. are workarounds
+ * plan.md rules out ("no workaround that needs elevation or hooks into other
+ * processes"). If Windows refuses, AC-5 (f) applies instead.
  */
 class ForegroundAndInjectionSafetyTest {
 
@@ -85,6 +97,8 @@ class ForegroundAndInjectionSafetyTest {
     private val exemptions: Map<String, Set<String>> = mapOf(
         "kotlin/platform/windows/PostActivateKeySender.kt" to
             setOf("WM_ACTIVATEAPP", "WM_ACTIVATE", "WM_SETFOCUS", "WM_KILLFOCUS"),
+        "kotlin/platform/windows/FocusHopKeySender.kt" to
+            setOf("SendInput", "SetForegroundWindow"),
     )
 
     /**
@@ -215,19 +229,30 @@ class ForegroundAndInjectionSafetyTest {
     private val postActivatePath = "kotlin/platform/windows/PostActivateKeySender.kt"
     private val activationNames = setOf("WM_ACTIVATEAPP", "WM_ACTIVATE", "WM_SETFOCUS", "WM_KILLFOCUS")
 
+    private val focusHopPath = "kotlin/platform/windows/FocusHopKeySender.kt"
+    private val focusHopNames = setOf("SendInput", "SetForegroundWindow")
+
     @Test
-    fun `AC-7 exemptions are exactly PostActivateKeySender with the four activation message names`() {
-        assertEquals(mapOf(postActivatePath to activationNames), exemptions)
+    fun `AC-7 exemptions are exactly PostActivateKeySender activation messages and FocusHopKeySender SendInput and SetForegroundWindow`() {
+        assertEquals(
+            mapOf(
+                postActivatePath to activationNames,
+                focusHopPath to focusHopNames,
+            ),
+            exemptions,
+        )
     }
 
     @Test
     fun `AC-7 every exempted name is on the forbidden list, so the exemption is not vacuous`() {
-        assertTrue(forbidden.containsAll(activationNames), "Not forbidden: ${activationNames - forbidden.toSet()}")
+        val all = exemptions.values.flatten().toSet()
+        assertTrue(forbidden.containsAll(all), "Not forbidden: ${all - forbidden.toSet()}")
     }
 
     @Test
-    fun `AC-7 no focus-hop exemption exists before T-4`() {
-        assertTrue(exemptions.keys.none { it.contains("FocusHop") }, "${exemptions.keys}")
+    fun `AC-7 every exempted file exists in main sources, so no exemption is stale`() {
+        val missing = exemptions.keys.filterNot { File(mainSources, it).isFile }
+        assertTrue(missing.isEmpty(), "Exempted files not found under ${mainSources.absolutePath}: $missing")
     }
 
     @Test
@@ -272,5 +297,107 @@ class ForegroundAndInjectionSafetyTest {
         val source = "post(hwnd, WM_SETFOCUS, 0, 0)"
         assertEquals(listOf("WM_SETFOCUS"), findViolations(source, "kotlin/app/PostActivateKeySender.kt"))
         assertEquals(listOf("WM_SETFOCUS"), findViolations(source, "kotlin/platform/windows/XPostActivateKeySender.kt"))
+    }
+
+    // --- 002 AC-7: the FocusHopKeySender exemption is exactly this narrow -------
+
+    @Test
+    fun `AC-7 FocusHopKeySender may call SendInput and SetForegroundWindow`() {
+        val source = """
+            private val user32 = User32.INSTANCE
+            override fun foregroundWindow(): Long? = user32.GetForegroundWindow()?.let { handleOf(it) }
+            override fun requestForeground(windowHandle: Long): Boolean = user32.SetForegroundWindow(hwndOf(windowHandle))
+            val sent = user32.SendInput(WinDef.DWORD(2), inputs, inputs[0].size())
+        """.trimIndent()
+        assertEquals(emptyList(), findViolations(source, focusHopPath))
+    }
+
+    @Test
+    fun `AC-7 FocusHopKeySender is still forbidden every other injection and focus-changing API`() {
+        val source = """
+            keybd_event(0x31, 0, 0, 0)
+            AllowSetForegroundWindow(ASFW_ANY)
+            LockSetForegroundWindow(LSFW_UNLOCK)
+            AttachThreadInput(mine, theirs, true)
+            BringWindowToTop(hwnd)
+            SwitchToThisWindow(hwnd, true)
+            ShowWindow(hwnd, SW_RESTORE)
+            SetFocus(hwnd)
+            SetActiveWindow(hwnd)
+            SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, 0, 0)
+            post(hwnd, WM_ACTIVATE, 1, 0)
+            SendMessageW(hwnd, WM_SETFOCUS, 0, 0)
+            val r = java.awt.Robot()
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "keybd_event",
+                "Robot",
+                "AllowSetForegroundWindow",
+                "LockSetForegroundWindow",
+                "SetActiveWindow",
+                "SetFocus",
+                "BringWindowToTop",
+                "SwitchToThisWindow",
+                "AttachThreadInput",
+                "ShowWindow",
+                "SPI_SETFOREGROUNDLOCKTIMEOUT",
+                "WM_ACTIVATE",
+                "WM_SETFOCUS",
+                "SendMessage",
+            ),
+            findViolations(source, focusHopPath),
+        )
+    }
+
+    @Test
+    fun `AC-7 every other file keeps the ban on SendInput and SetForegroundWindow`() {
+        val source = "user32.SetForegroundWindow(hwnd); user32.SendInput(WinDef.DWORD(2), inputs, size)"
+        val expected = listOf("SendInput", "SetForegroundWindow")
+        for (path in listOf(
+            postActivatePath,
+            "kotlin/platform/windows/PostMessageKeySender.kt",
+            "kotlin/platform/windows/JnaForegroundControl.kt",
+            "kotlin/platform/windows/JnaWindowSystem.kt",
+            "kotlin/core/FocusHopPlan.kt",
+            "kotlin/platform/ForegroundControl.kt",
+            "kotlin/app/SpikeCli.kt",
+            "kotlin/app/SpikeMain.kt",
+        )) {
+            assertEquals(expected, findViolations(source, path), path)
+        }
+        assertEquals(expected, findViolations(source, null))
+    }
+
+    @Test
+    fun `AC-7 FocusHopKeySender exemption matches the exact path only, not a same-named file elsewhere`() {
+        val source = "user32.SetForegroundWindow(hwnd)"
+        val expected = listOf("SetForegroundWindow")
+        assertEquals(expected, findViolations(source, "kotlin/app/FocusHopKeySender.kt"))
+        assertEquals(expected, findViolations(source, "kotlin/core/FocusHopKeySender.kt"))
+        assertEquals(expected, findViolations(source, "kotlin/platform/windows/XFocusHopKeySender.kt"))
+        assertEquals(expected, findViolations(source, "kotlin/platform/windows/FocusHopKeySender.java"))
+    }
+
+    // --- 002 AC-9: the focus hop needs no hooks, no other-process input queue, no key reading ---
+
+    /** Names the focus-hop file must not use (AC-9, plan.md "no hooks into other processes"). */
+    private val focusHopAlsoForbidden = listOf(
+        "SetWindowsHookEx",
+        "AttachThreadInput",
+        "GetAsyncKeyState",
+        "GetKeyboardState",
+        "GetKeyState",
+        "RegisterRawInputDevices",
+        "GetRawInputData",
+    )
+
+    @Test
+    fun `AC-9 FocusHopKeySender installs no hooks and reads no keyboard state`() {
+        val file = File(mainSources, focusHopPath)
+        assertTrue(file.isFile, "Missing ${file.absolutePath}")
+        val code = stripComments(file.readText())
+        val found = focusHopAlsoForbidden.filter { Regex("\\b${Regex.escape(it)}[AW]?\\b").containsMatchIn(code) }
+        assertEquals(emptyList(), found, "Forbidden in ${file.path}")
     }
 }

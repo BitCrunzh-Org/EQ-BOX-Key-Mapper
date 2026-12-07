@@ -3,6 +3,7 @@ package app
 import core.DeliveryMethod
 import core.InstanceDiscovery
 import platform.windows.DiEmWinKeySender
+import platform.windows.FocusHopKeySender
 import platform.windows.JnaEqInstanceProvider
 import platform.windows.JnaWindowSystem
 import platform.windows.PostActivateKeySender
@@ -32,6 +33,7 @@ object SpikeMain {
                 DeliveryMethod.POST_ACTIVATE to PostActivateKeySender(),
                 DeliveryMethod.POST_DIEMWIN to DiEmWinKeySender(),
                 DeliveryMethod.POST_CHAR to PostCharKeySender(),
+                DeliveryMethod.FOCUS_HOP to FocusHopKeySender(),
             ),
             input = ::readlnOrNull,
             output = System.out,
