@@ -62,10 +62,13 @@ targets, anything in Phase 1+.
 - **AC-6** `focus-hop` logs the method, each step's API result, whether the
   original foreground window was restored, and the elapsed time from step
   (c) to step (e) in milliseconds.
-- **AC-7** `SendInput`, `SetForegroundWindow` and other focus-changing calls
-  appear only in the `focus-hop` sender class. The 001 safety test is
-  narrowed to allow exactly that one class; every other class stays under
-  the old rule. (§4.4)
+- **AC-7** The 001 safety test is narrowed with two named exemptions, and
+  every other class stays under the old rule. (§4.4)
+  - `FocusHopKeySender` may use `SendInput`, `SetForegroundWindow` and the
+    other focus-changing calls needed for AC-5.
+  - `PostActivateKeySender` may name only the faked activation messages it
+    posts for AC-2 (`WM_ACTIVATEAPP`, `WM_ACTIVATE`, `WM_SETFOCUS`,
+    `WM_KILLFOCUS`). It may not call any focus-changing API.
 - **AC-8** Every method returns a `DeliveryResult`; success of the API calls
   is `API_CALL_SUCCEEDED`, never proof the game acted. (§6)
 - **AC-9** No DLL injection, no process-memory access, no driver, no

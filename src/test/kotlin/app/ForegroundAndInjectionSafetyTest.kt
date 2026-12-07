@@ -29,6 +29,13 @@ import kotlin.test.assertTrue
  * documentation that names a forbidden API does not cause a false positive.
  * String literals are still scanned because JNA can bind functions by name.
  * A `//` inside a string literal does not hide the rest of the line.
+ *
+ * 002 AC-7 narrows this with named exemptions ([exemptions]): exactly the
+ * file `platform/windows/PostActivateKeySender.kt` may name exactly the faked
+ * activation messages it posts for 002 AC-2 (`WM_ACTIVATEAPP`, `WM_ACTIVATE`,
+ * `WM_SETFOCUS`, `WM_KILLFOCUS`). Every other forbidden name still applies to
+ * that file, and every other file keeps the full list. `WM_KILLFOCUS` is
+ * forbidden for everyone else. The `FocusHopKeySender` exemption is T-4.
  */
 class ForegroundAndInjectionSafetyTest {
 
@@ -62,11 +69,22 @@ class ForegroundAndInjectionSafetyTest {
         "WM_NCACTIVATE",
         "WM_MOUSEACTIVATE",
         "WM_SETFOCUS",
+        "WM_KILLFOCUS",
         // delivery other than PostMessage
         "SendMessage",
         "SendMessageTimeout",
         "SendMessageCallback",
         "SendNotifyMessage",
+    )
+
+    /**
+     * 002 AC-7 named exemptions: path relative to `src/main` (with `/`
+     * separators) -> forbidden names that file may use. Keep this narrow;
+     * a self-test below pins its exact contents.
+     */
+    private val exemptions: Map<String, Set<String>> = mapOf(
+        "kotlin/platform/windows/PostActivateKeySender.kt" to
+            setOf("WM_ACTIVATEAPP", "WM_ACTIVATE", "WM_SETFOCUS", "WM_KILLFOCUS"),
     )
 
     /**
@@ -114,9 +132,13 @@ class ForegroundAndInjectionSafetyTest {
         return out.toString()
     }
 
-    private fun findViolations(source: String): List<String> {
+    /** Forbidden names used in [source]; [relativePath] (under `src/main`) selects any exemption. */
+    private fun findViolations(source: String, relativePath: String? = null): List<String> {
         val code = stripComments(source)
-        return forbidden.filter { Regex("\\b${Regex.escape(it)}[AW]?\\b").containsMatchIn(code) }
+        val allowed = relativePath?.let { exemptions[it] }.orEmpty()
+        return forbidden
+            .filter { it !in allowed }
+            .filter { Regex("\\b${Regex.escape(it)}[AW]?\\b").containsMatchIn(code) }
     }
 
     @Test
@@ -127,7 +149,7 @@ class ForegroundAndInjectionSafetyTest {
             .toList()
         assertTrue(files.isNotEmpty(), "No sources found under ${mainSources.absolutePath}")
         val offenders = files
-            .mapNotNull { f -> findViolations(f.readText()).takeIf { it.isNotEmpty() }?.let { "${f.path}: $it" } }
+            .mapNotNull { f -> findViolations(f.readText(), f.relativeTo(mainSources).invariantSeparatorsPath).takeIf { it.isNotEmpty() }?.let { "${f.path}: $it" } }
         assertTrue(
             offenders.isEmpty(),
             "Forbidden input-injection / focus APIs in main sources (AC-7):\n${offenders.joinToString("\n")}",
@@ -186,5 +208,69 @@ class ForegroundAndInjectionSafetyTest {
             MapVirtualKey(vk, MAPVK_VK_TO_VSC)
         """.trimIndent()
         assertEquals(emptyList(), findViolations(source))
+    }
+
+    // --- 002 AC-7: the PostActivateKeySender exemption is exactly this narrow ---
+
+    private val postActivatePath = "kotlin/platform/windows/PostActivateKeySender.kt"
+    private val activationNames = setOf("WM_ACTIVATEAPP", "WM_ACTIVATE", "WM_SETFOCUS", "WM_KILLFOCUS")
+
+    @Test
+    fun `AC-7 exemptions are exactly PostActivateKeySender with the four activation message names`() {
+        assertEquals(mapOf(postActivatePath to activationNames), exemptions)
+    }
+
+    @Test
+    fun `AC-7 every exempted name is on the forbidden list, so the exemption is not vacuous`() {
+        assertTrue(forbidden.containsAll(activationNames), "Not forbidden: ${activationNames - forbidden.toSet()}")
+    }
+
+    @Test
+    fun `AC-7 no focus-hop exemption exists before T-4`() {
+        assertTrue(exemptions.keys.none { it.contains("FocusHop") }, "${exemptions.keys}")
+    }
+
+    @Test
+    fun `AC-7 PostActivateKeySender may name the activation messages it posts`() {
+        val source = """
+            const val WM_ACTIVATEAPP = 0x001C
+            const val WM_ACTIVATE = 0x0006
+            const val WM_SETFOCUS = 0x0007
+            const val WM_KILLFOCUS = 0x0008
+            api.postMessage(hwnd, WM_ACTIVATE, WA_ACTIVE, 0L)
+        """.trimIndent()
+        assertEquals(emptyList(), findViolations(source, postActivatePath))
+    }
+
+    @Test
+    fun `AC-7 PostActivateKeySender is still forbidden every focus-changing and injection API`() {
+        val source = """
+            user32.SetForegroundWindow(hwnd)
+            SendInput(1, inputs, size)
+            SetFocus(hwnd)
+            SendMessageW(hwnd, WM_ACTIVATE, 1, 0)
+            post(hwnd, WM_NCACTIVATE, 1, 0)
+        """.trimIndent()
+        assertEquals(
+            listOf("SendInput", "SetForegroundWindow", "SetFocus", "WM_NCACTIVATE", "SendMessage"),
+            findViolations(source, postActivatePath),
+        )
+    }
+
+    @Test
+    fun `AC-7 every other file keeps the full list for activation message names`() {
+        val source = "post(hwnd, WM_ACTIVATEAPP, 1, 0); post(hwnd, WM_KILLFOCUS, 0, 0)"
+        val expected = listOf("WM_ACTIVATEAPP", "WM_KILLFOCUS")
+        assertEquals(expected, findViolations(source, "kotlin/platform/windows/PostMessageKeySender.kt"))
+        assertEquals(expected, findViolations(source, "kotlin/platform/windows/PostCharKeySender.kt"))
+        assertEquals(expected, findViolations(source, "kotlin/platform/windows/FocusHopKeySender.kt"))
+        assertEquals(expected, findViolations(source, null))
+    }
+
+    @Test
+    fun `AC-7 exemption matches the exact path only, not a same-named file elsewhere`() {
+        val source = "post(hwnd, WM_SETFOCUS, 0, 0)"
+        assertEquals(listOf("WM_SETFOCUS"), findViolations(source, "kotlin/app/PostActivateKeySender.kt"))
+        assertEquals(listOf("WM_SETFOCUS"), findViolations(source, "kotlin/platform/windows/XPostActivateKeySender.kt"))
     }
 }
